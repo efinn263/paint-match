@@ -1,4 +1,4 @@
-# Paint Match (Revision 2)
+# Paint Match (Revision 3)
 
 Offline app that compares a photographed surface color with your paint and suggests acrylic corrections.
 
