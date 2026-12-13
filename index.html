@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Paint Match</title>
+<meta name="claude:search" content="Paint color matching tool. Photograph a surface and a paint sample, pick areas with a magnifying reticle, and get acrylic color mixing suggestions.">
+<meta name="theme-color" content="#202225">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#202225;--card:#2b2e33;--line:#41454c;--fg:#f1f1ee;--mut:#a7abb2;--acc:#e9a23b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 24px}
+header{display:flex;justify-content:space-between;align-items:baseline;padding:10px 12px 4px}
+h1{font-size:18px;margin:0}header span{color:var(--mut);font-size:12px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:6px 12px}
+button,.btn{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px 8px;font:inherit;text-align:center;cursor:pointer;touch-action:manipulation}
+button.on{border-color:var(--acc);color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#1b1b1b;font-weight:600}
+button:disabled{opacity:.4}
+nav button i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-left:5px;vertical-align:-1px;border:1px solid #fff6}
+section{padding:0 12px}
+.row{display:flex;gap:8px;margin:8px 0;align-items:center}
+.row>*{flex:1}
+input[type=file]{display:none}
+#viewer{position:relative;height:52vh;background:#111;border-radius:10px;overflow:hidden;touch-action:none;user-select:none}
+#view{display:block;width:100%;height:100%}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mut);padding:24px;pointer-events:none}
+#loupe{position:absolute;width:180px;height:180px;border-radius:50%;border:3px solid #fff;box-shadow:0 4px 18px #000c;display:none;pointer-events:none;background:#000}
+#size{width:100%;accent-color:var(--acc)}
+.chip{width:56px;height:44px;border-radius:8px;border:1px solid #fff5;flex:none!important}
+.mut{color:var(--mut);font-size:13px}
+.warn{color:var(--acc);font-size:13px;margin:6px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0}
+.card h3{margin:0 0 6px;font-size:15px}
+.sw{display:grid;grid-template-columns:1fr 1fr 1fr;border-radius:8px;overflow:hidden;text-align:center;font-size:12px}
+.sw div{height:64px;display:flex;align-items:flex-end;justify-content:center}
+.sw span{background:#0009;color:#fff;padding:1px 6px;border-radius:4px;margin-bottom:4px}
+ul.mix{list-style:none;padding:0;margin:8px 0 0}
+ul.mix li{display:flex;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
+ul.mix b{margin-left:auto;text-align:right}
+.dot{width:16px;height:16px;border-radius:50%;border:1px solid #fff5;flex:none}
+select,input[type=number]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;min-width:0}
+details label{display:flex;gap:8px;align-items:center;padding:6px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Paint Match</h1><span>Rev 1 · works offline</span></header>
+<nav>
+  <button id="tabT" class="on">1 Target<i id="chipT"></i></button>
+  <button id="tabS">2 My paint<i id="chipS"></i></button>
+  <button id="tabR">3 Correct</button>
+</nav>
+
+<section id="pick">
+  <div class="row">
+    <label class="btn" for="cam">📷 Take photo</label>
+    <label class="btn" for="gal">🖼 From gallery</label>
+  </div>
+  <input type="file" id="cam" accept="image/*" capture="environment">
+  <input type="file" id="gal" accept="image/*">
+  <div id="viewer">
+    <canvas id="view"></canvas>
+    <div id="empty"></div>
+    <canvas id="loupe" width="360" height="360"></canvas>
+  </div>
+  <div class="mut" id="hint">Touch and drag to aim, lift to sample. Two fingers zoom and pan.</div>
+  <div class="row">
+    <div class="chip" id="chip"></div>
+    <div><div id="val">No sample yet</div><div class="mut" id="spread"></div></div>
+  </div>
+  <div class="mut">Sample size: <span id="sizeTxt"></span></div>
+  <input type="range" id="size" min="0" max="100" value="58">
+  <div class="row" id="nudge">
+    <button data-n="-1,0">◀</button><button data-n="0,-1">▲</button><button data-n="0,1">▼</button><button data-n="1,0">▶</button>
+    <button id="fit">Fit</button>
+  </div>
+  <div class="row">
+    <button id="white">⬜ Set white card</button>
+    <button id="whiteClr" hidden>Clear white</button>
+  </div>
+  <div class="row"><button id="next" class="primary" disabled>Next</button></div>
+</section>
+
+<section id="result" hidden>
+  <div id="out"></div>
+  <div class="card">
+    <h3>Batch size</h3>
+    <div class="row">
+      <input type="number" id="qty" min="0" step="any" value="4" inputmode="decimal">
+      <select id="unit"><option value="29.5735">fl oz</option><option value="236.588">cups</option><option value="946.353">quarts</option><option value="1">ml</option><option value="4.92892">tsp</option></select>
+    </div>
+    <div class="mut">How much of your current paint you are correcting.</div>
+  </div>
+  <details class="card"><summary>Paints I have on hand</summary><div id="paints"></div></details>
+  <div class="row"><button id="again">I adjusted it — re-check my paint</button></div>
+</section>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem('pm_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('pm_'+k,JSON.stringify(v))}catch(e){}}};
+
+/* ---------- color math ---------- */
+const toLin=v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)};
+const toSrgb=v=>{v=Math.min(1,Math.max(0,v));return Math.round(255*(v<=.0031308?v*12.92:1.055*Math.pow(v,1/2.4)-.055))};
+const LUT=Float64Array.from({length:256},(_,i)=>toLin(i));
+const hexOf=l=>'#'+l.map(v=>toSrgb(v).toString(16).padStart(2,'0')).join('');
+const linOfHex=h=>[1,3,5].map(i=>LUT[parseInt(h.substr(i,2),16)]);
+const lum=l=>.2126*l[0]+.7152*l[1]+.0722*l[2];
+function lab(l){
+  const f=t=>t>216/24389?Math.cbrt(t):(24389/27*t+16)/116;
+  const x=f((.4124*l[0]+.3576*l[1]+.1805*l[2])/.95047),y=f(lum(l)),z=f((.0193*l[0]+.1192*l[1]+.9505*l[2])/1.08883);
+  return [116*y-16,500*(x-y),200*(y-z)];
+}
+function de2000(A,B){
+  const [L1,a1,b1]=A,[L2,a2,b2]=B,rad=Math.PI/180,p7=Math.pow(25,7);
+  const Cm=(Math.hypot(a1,b1)+Math.hypot(a2,b2))/2,G=.5*(1-Math.sqrt(Cm**7/(Cm**7+p7)));
+  const x1=(1+G)*a1,x2=(1+G)*a2,C1=Math.hypot(x1,b1),C2=Math.hypot(x2,b2);
+  const hue=(b,a)=>{if(!a&&!b)return 0;const h=Math.atan2(b,a)/rad;return h<0?h+360:h};
+  const h1=hue(b1,x1),h2=hue(b2,x2);
+  let dh=0;if(C1*C2){dh=h2-h1;if(dh>180)dh-=360;else if(dh<-180)dh+=360}
+  const dL=L2-L1,dC=C2-C1,dH=2*Math.sqrt(C1*C2)*Math.sin(dh*rad/2);
+  const Lm=(L1+L2)/2,C=(C1+C2)/2;
+  let h=h1+h2;if(C1*C2){if(Math.abs(h1-h2)>180)h+=h<360?360:-360;h/=2}
+  const T=1-.17*Math.cos((h-30)*rad)+.24*Math.cos(2*h*rad)+.32*Math.cos((3*h+6)*rad)-.2*Math.cos((4*h-63)*rad);
+  const SL=1+.015*(Lm-50)**2/Math.sqrt(20+(Lm-50)**2),SC=1+.045*C,SH=1+.015*C*T;
+  const RT=-Math.sin(60*rad*Math.exp(-(((h-275)/25)**2)))*2*Math.sqrt(C**7/(C**7+p7));
+  return Math.sqrt((dL/SL)**2+(dC/SC)**2+(dH/SH)**2+RT*(dC/SC)*(dH/SH));
+}
+
+/* ---------- paint mixing model (Kubelka-Munk, 3 channel) ----------
+   hex = approximate full-strength color, s = relative scattering (opacity/covering) */
+const PAINTS=[
+ ['Titanium White','#f4f4f0',1],['Unbleached Titanium','#d8c6a5',.8],['Mars Black','#232224',.25],
+ ['Yellow Ochre','#b98a2c',.55],['Raw Sienna','#9c6527',.3],['Burnt Sienna','#7e3b24',.3],
+ ['Raw Umber','#55432f',.3],['Burnt Umber','#4a302a',.3],['Red Iron Oxide','#8a3326',.55],
+ ['Cadmium Yellow Medium','#ffc600',.6],['Hansa (Lemon) Yellow','#fbe214',.35],['Cadmium Red Medium','#cc2229',.45],
+ ['Quinacridone Magenta','#8a1c4a',.1],['Ultramarine Blue','#22257a',.15],['Phthalo Blue','#10305f',.06],['Phthalo Green','#0c4a3c',.06]
+];
+const clampR=r=>Math.min(.97,Math.max(.012,r));
+const ksOf=r=>{r=clampR(r);return (1-r)**2/(2*r)};
+const refl=k=>1+k-Math.sqrt(k*k+2*k);
+const PIG=PAINTS.map(([name,hex,s])=>({name,hex,s,ks:linOfHex(hex).map(ksOf)}));
+let have=store.get('have',PIG.map(p=>p.name));
+
+/* Add parts x[] of pigments idx[] to 100 parts of base (base=null mixes from scratch) */
+function mix(base,idx,x){
+  let S=0,K=[0,0,0];
+  if(base){S=100*base.s;for(let c=0;c<3;c++)K[c]=S*base.ks[c]}
+  idx.forEach((p,i)=>{const w=x[i]*PIG[p].s;S+=w;for(let c=0;c<3;c++)K[c]+=w*PIG[p].ks[c]});
+  return K.map((k,c)=>{
+    const r=refl(k/S);
+    // keep the measured paint exact when nothing is added
+    return base?Math.max(0,r+(base.raw[c]-clampR(base.raw[c]))*(100*base.s/S)):r;
+  });
+}
+function optimize(base,idx,target){
+  const x=idx.map(()=>base?0:25);
+  const cost=()=>{
+    const tot=x.reduce((a,b)=>a+b,0);
+    if(!base&&tot<=0)return 1e9;
+    return de2000(target,lab(mix(base,idx,x)))+(base?.004*tot:0);
+  };
+  let best=cost();
+  for(let step=32;step>=.2;step/=2){
+    let moved=true,n=0;
+    while(moved&&n++<40){
+      moved=false;
+      for(let i=0;i<x.length;i++)for(const d of [step,-step]){
+        const old=x[i],v=Math.min(200,Math.max(0,old+d));
+        if(v===old)continue;
+        x[i]=v;const c=cost();
+        if(c<best-1e-4){best=c;moved=true}else x[i]=old;
+      }
+    }
+  }
+  const used=idx.map((p,i)=>({p,x:x[i]})).filter(u=>u.x>=.2).sort((a,b)=>b.x-a.x);
+  const col=mix(base,used.map(u=>u.p),used.map(u=>u.x));
+  return {used,col,de:de2000(target,lab(col))};
+}
+function combos(list,k,start=0,cur=[],out=[]){
+  if(cur.length===k){out.push(cur.slice());return out}
+  for(let i=start;i<list.length;i++){cur.push(list[i]);combos(list,k,i+1,cur,out);cur.pop()}
+  return out;
+}
+function solve(targetLin,paintLin){
+  const t=lab(targetLin),list=PIG.map((p,i)=>i).filter(i=>have.includes(PIG[i].name));
+  const base={s:.25+.65*lum(paintLin),ks:paintLin.map(ksOf),raw:paintLin};
+  const best=[1,2,3].map(k=>{
+    let b=null,score=1e9;
+    for(const c of combos(list,k)){
+      const r=optimize(base,c,t),sc=r.de+.004*r.used.reduce((a,u)=>a+u.x,0);
+      if(r.used.length&&sc<score){score=sc;b=r}
+    }
+    return b;
+  });
+  let scratch=null;
+  for(let k=1;k<=3;k++)for(const c of combos(list,k)){
+    const r=optimize(null,c,t);
+    if(!scratch||r.de<scratch.de-(k>scratch.used.length?.4:0))scratch=r;
+  }
+  return {best,scratch};
+}
+
+/* ---------- photo, viewer, sampling ---------- */
+const photos={T:null,S:null};           // {cv, data, w, h, white}
+const picks={T:null,S:null};            // {photo, x, y, d, lin, spread}
+let mode='T',whiteMode=false;
+let V={k:1,x:0,y:0};
+const view=$('view'),vctx=view.getContext('2d'),loupe=$('loupe'),lctx=loupe.getContext('2d');
+const cur=()=>photos[mode]||(mode==='S'?photos.T:null);
+const dia=()=>Math.round(Math.pow(201,$('size').value/100)); // 1..201 image px
+
+async function load(file){
+  let bmp;
+  try{bmp=await createImageBitmap(file,{imageOrientation:'from-image'})}
+  catch(e){bmp=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(file)})}
+  const sc=Math.min(1,3000/Math.max(bmp.width,bmp.height));
+  const cv=document.createElement('canvas');cv.width=Math.round(bmp.width*sc);cv.height=Math.round(bmp.height*sc);
+  const c=cv.getContext('2d',{willReadFrequently:true});c.drawImage(bmp,0,0,cv.width,cv.height);
+  return {cv,data:c.getImageData(0,0,cv.width,cv.height).data,w:cv.width,h:cv.height,white:null};
+}
+for(const id of ['cam','gal'])$(id).addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const p=await load(f);
+    photos[mode]=p;picks[mode]=null;
+    if(mode==='T'){ // a new target photo starts a new job
+      photos.S=null;picks.S=null;
+    }
+    whiteMode=false;fit();refresh();
+  }catch(err){$('hint').textContent='Could not open that image. Try a JPEG or PNG.'}
+});
+
+function sample(photo,cx,cy,d){
+  const r=d/2,px=[];
+  const x0=Math.max(0,Math.floor(cx-r)),x1=Math.min(photo.w-1,Math.ceil(cx+r));
+  const y0=Math.max(0,Math.floor(cy-r)),y1=Math.min(photo.h-1,Math.ceil(cy+r));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    if(d>1&&(x+.5-cx)**2+(y+.5-cy)**2>r*r)continue;
+    if(d<=1&&(x!==Math.floor(cx)||y!==Math.floor(cy)))continue;
+    const i=(y*photo.w+x)*4,l=[LUT[photo.data[i]],LUT[photo.data[i+1]],LUT[photo.data[i+2]]];
+    l.push(lum(l));px.push(l);
+  }
+  px.sort((a,b)=>a[3]-b[3]);
+  const cut=Math.floor(px.length*.1),core=px.slice(cut,px.length-cut); // drop glare & dark specks
+  const m=[0,0,0];for(const p of core)for(let c=0;c<3;c++)m[c]+=p[c]/core.length;
+  const ml=lab(m);let sp=0;const step=Math.max(1,Math.floor(core.length/400));let n=0;
+  for(let i=0;i<core.length;i+=step){const q=lab(core[i]);sp+=Math.hypot(q[0]-ml[0],q[1]-ml[1],q[2]-ml[2]);n++}
+  return {lin:m,spread:sp/n};
+}
+/* white card: scale so the card reads as ~82% reflectance, fixing tint and exposure */
+function whiteApplies(){
+  if(!picks.T)return !!(cur()&&cur().white);
+  const a=picks.T.photo,b=picks.S?picks.S.photo:cur();
+  return !!(a.white&&b&&b.white);
+}
+function corrected(pk){
+  if(!whiteApplies()||!pk.photo.white)return pk.lin;
+  return pk.lin.map((v,c)=>Math.min(1,v*.82/Math.max(.02,pk.photo.white[c])));
+}
+function setPick(x,y){
+  const p=cur();if(!p)return;
+  const d=dia(),s=sample(p,x,y,d);
+  picks[mode]={photo:p,x,y,d,lin:s.lin,spread:s.spread};
+}
+
+function fit(){
+  const p=cur(),b=view.getBoundingClientRect(),r=devicePixelRatio||1;
+  if(!b.width)return;
+  view.width=b.width*r;view.height=b.height*r;
+  if(p){V.k=Math.min(view.width/p.w,view.height/p.h);V.x=(view.width-p.w*V.k)/2;V.y=(view.height-p.h*V.k)/2}
+  draw();
+}
+function draw(){
+  vctx.setTransform(1,0,0,1,0,0);vctx.clearRect(0,0,view.width,view.height);
+  const p=cur();if(!p)return;
+  vctx.imageSmoothingEnabled=V.k<3;
+  vctx.setTransform(V.k,0,0,V.k,V.x,V.y);vctx.drawImage(p.cv,0,0);
+  vctx.setTransform(1,0,0,1,0,0);
+  for(const m of ['T','S']){
+    const k=picks[m];if(!k||k.photo!==p)continue;
+    const x=V.x+k.x*V.k,y=V.y+k.y*V.k,r=Math.max(9,k.d/2*V.k);
+    vctx.lineWidth=5;vctx.strokeStyle='#000';vctx.beginPath();vctx.arc(x,y,r,0,7);vctx.stroke();
+    vctx.lineWidth=2;vctx.strokeStyle=m===mode?'#fff':'#999';vctx.stroke();
+    vctx.font=`bold ${13*(devicePixelRatio||1)}px sans-serif`;vctx.lineWidth=4;vctx.strokeStyle='#000';vctx.fillStyle='#fff';
+    const t=m==='T'?'Target':'Paint';vctx.strokeText(t,x+r+4,y);vctx.fillText(t,x+r+4,y);
+  }
+}
+function showLoupe(ix,iy,sx,sy){
+  const p=cur(),d=dia(),span=Math.max(d*2,21),z=360/span,b=view.getBoundingClientRect();
+  lctx.imageSmoothingEnabled=false;lctx.fillStyle='#000';lctx.fillRect(0,0,360,360);
+  lctx.save();lctx.translate(180-ix*z,180-iy*z);lctx.scale(z,z);lctx.drawImage(p.cv,0,0);lctx.restore();
+  const r=Math.max(3,d/2*z);
+  lctx.lineWidth=6;lctx.strokeStyle='#000';lctx.beginPath();lctx.arc(180,180,r,0,7);lctx.stroke();
+  lctx.lineWidth=2;lctx.strokeStyle='#fff';lctx.stroke();
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    lctx.lineWidth=6;lctx.strokeStyle='#000';lctx.beginPath();lctx.moveTo(180+dx*r,180+dy*r);lctx.lineTo(180+dx*(r+30),180+dy*(r+30));lctx.stroke();
+    lctx.lineWidth=2;lctx.strokeStyle='#fff';lctx.stroke();
+  }
+  const col=hexOf(sample(p,ix,iy,d).lin);
+  lctx.fillStyle=col;lctx.fillRect(125,306,110,40);lctx.strokeStyle='#fff';lctx.strokeRect(125,306,110,40);
+  let left=sx-90,top=sy-240;                     // above the finger...
+  if(top<4){top=4;left=sx<b.width/2?b.width-188:4}  // ...or in the far corner
+  loupe.style.left=Math.min(b.width-184,Math.max(4,left))+'px';loupe.style.top=top+'px';loupe.style.display='block';
+}
+
+/* touch: one finger aims (relative to where it lands), two fingers pinch/pan */
+const ptr=new Map();let gest=null,aim=null,multi=false;
+function at(e){const b=view.getBoundingClientRect();return {sx:e.clientX-b.left,sy:e.clientY-b.top}}
+function img(s){const r=devicePixelRatio||1,p=cur();return {x:Math.min(p.w-.5,Math.max(.5,(s.sx*r-V.x)/V.k)),y:Math.min(p.h-.5,Math.max(.5,(s.sy*r-V.y)/V.k))}}
+view.addEventListener('pointerdown',e=>{
+  if(!cur())return;
+  e.preventDefault();try{view.setPointerCapture(e.pointerId)}catch(x){}
+  const s=at(e);ptr.set(e.pointerId,s);
+  if(ptr.size===1){multi=false;aim=img(s);showLoupe(aim.x,aim.y,s.sx,s.sy)}
+  else{multi=true;aim=null;loupe.style.display='none';gest=null}
+});
+view.addEventListener('pointermove',e=>{
+  if(!ptr.has(e.pointerId))return;
+  const s=at(e);ptr.set(e.pointerId,s);
+  if(ptr.size===1&&!multi){aim=img(s);showLoupe(aim.x,aim.y,s.sx,s.sy)}
+  else if(ptr.size===2){
+    const [a,b]=[...ptr.values()],r=devicePixelRatio||1;
+    const g={d:Math.hypot(a.sx-b.sx,a.sy-b.sy)||1,x:(a.sx+b.sx)/2*r,y:(a.sy+b.sy)/2*r};
+    if(gest){
+      const p=cur(),min=Math.min(view.width/p.w,view.height/p.h)*.8;
+      const k=Math.min(40,Math.max(min,V.k*g.d/gest.d)),f=k/V.k;
+      V.x=g.x-(gest.x-V.x)*f;V.y=g.y-(gest.y-V.y)*f;V.k=k;draw();
+    }
+    gest=g;
+  }
+});
+function end(e){
+  if(!ptr.delete(e.pointerId))return;
+  gest=null;
+  if(ptr.size===0){
+    loupe.style.display='none';
+    if(aim&&!multi&&e.type==='pointerup'){
+      if(whiteMode){cur().white=sample(cur(),aim.x,aim.y,dia()).lin;whiteMode=false}
+      else setPick(aim.x,aim.y);
+      refresh();
+    }
+    aim=null;
+  }
+}
+view.addEventListener('pointerup',end);view.addEventListener('pointercancel',end);
+
+$('size').addEventListener('input',()=>{
+  const k=picks[mode];if(k&&k.photo===cur())setPick(k.x,k.y);refresh();
+});
+document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{
+  const k=picks[mode];if(!k||k.photo!==cur())return;
+  const [dx,dy]=b.dataset.n.split(',').map(Number),p=cur();
+  setPick(Math.min(p.w-.5,Math.max(.5,k.x+dx)),Math.min(p.h-.5,Math.max(.5,k.y+dy)));refresh();
+});
+$('fit').onclick=fit;
+$('white').onclick=()=>{if(!cur())return;whiteMode=!whiteMode;refresh()};
+$('whiteClr').onclick=()=>{if(cur())cur().white=null;whiteMode=false;refresh()};
+
+/* ---------- screens ---------- */
+function go(m){
+  if(m==='R'&&!(picks.T&&picks.S))return;
+  const before=cur();
+  mode=m;whiteMode=false;
+  $('pick').hidden=m==='R';$('result').hidden=m!=='R';
+  for(const t of 'TSR')$('tab'+t).classList.toggle('on',t===m);
+  if(m==='R')results();
+  else{if(before!==cur()||!view.width)fit();refresh()}
+  scrollTo(0,0);
+}
+function refresh(){
+  const p=cur(),k=picks[mode];
+  $('empty').textContent=p?'':(mode==='T'?'Take a photo of the surface you want to match. Tip: put your paint sample and a white card in the same shot.':'Take or choose a photo of your paint.');
+  $('hint').textContent=whiteMode?'Now tap the white card or paper in the photo.':
+    (mode==='S'&&p&&!photos.S?'Using the target photo. Tap your paint, or load a separate photo above.':'Touch and drag to aim, lift to sample. Two fingers zoom and pan.');
+  const d=dia();$('sizeTxt').textContent=d+' px wide'+(d<6?' (very small, noisy)':'');
+  const c=k?hexOf(corrected(k)):'';
+  $('chip').style.background=c||'transparent';
+  $('val').textContent=k?`${c.toUpperCase()} · L* ${lab(corrected(k))[0].toFixed(0)}`:'No sample yet';
+  $('spread').textContent=k?(k.spread<4?'Even area':k.spread<9?'Some variation':'Mixed colors — try a smaller size')+(whiteApplies()?' · white-balanced':''):'';
+  $('white').classList.toggle('on',whiteMode);
+  $('white').textContent=p&&p.white?'⬜ White card set ✓':'⬜ Set white card';
+  $('whiteClr').hidden=!(p&&p.white);
+  for(const m of ['T','S'])$('chip'+m).style.background=picks[m]?hexOf(corrected(picks[m])):'transparent';
+  $('next').disabled=!k;
+  $('next').textContent=mode==='T'?'Next: pick my paint':'Show correction';
+  $('tabR').disabled=!(picks.T&&picks.S);
+  draw();
+}
+$('tabT').onclick=()=>go('T');$('tabS').onclick=()=>go('S');$('tabR').onclick=()=>go('R');
+$('next').onclick=()=>go(mode==='T'?'S':'R');
+$('again').onclick=()=>{ // keep the target, shoot the adjusted paint
+  photos.S=null;picks.S=null;go('S');
+};
+
+function describe(a,b){
+  const [L1,a1,b1]=a,[L2,a2,b2]=b,out=[],amt=v=>Math.abs(v)<4?'slightly ':Math.abs(v)<10?'':'much ';
+  const dL=L2-L1,dC=Math.hypot(a2,b2)-Math.hypot(a1,b1),da=a2-a1,db=b2-b1;
+  if(Math.abs(dL)>1.5)out.push(amt(dL)+(dL>0?'lighter':'darker'));
+  if(Math.abs(da)>1.5)out.push(amt(da)+(da>0?'redder':'greener'));
+  if(Math.abs(db)>1.5)out.push(amt(db)+(db>0?'yellower':'bluer'));
+  if(Math.abs(dC)>2.5)out.push(amt(dC)+(dC>0?'more saturated':'duller'));
+  return out.length?'Your paint needs to be '+out.join(', ')+'.':'Your paint is already very close.';
+}
+const verdict=d=>d<1?'excellent':d<2?'very close':d<4?'close':d<8?'noticeable':'far off';
+function amount(ml){
+  if(ml<.75)return `${Math.max(1,Math.round(ml/.05))} drops`;
+  if(ml<15)return `${(ml/4.92892).toFixed(ml<5?2:1)} tsp`;
+  if(ml<60)return `${(ml/14.7868).toFixed(1)} tbsp`;
+  return `${(ml/29.5735).toFixed(1)} fl oz`;
+}
+const li=(p,right)=>`<li><span class="dot" style="background:${PIG[p].hex}"></span>${PIG[p].name}<b>${right}</b></li>`;
+const swatches=(t,now,pred)=>`<div class="sw"><div style="background:${hexOf(now)}"><span>now</span></div><div style="background:${hexOf(pred)}"><span>predicted</span></div><div style="background:${hexOf(t)}"><span>target</span></div></div>`;
+let solved=null;
+function results(){
+  const t=corrected(picks.T),s=corrected(picks.S),d=de2000(lab(t),lab(s));
+  let warn='';
+  if(!whiteApplies()){
+    if(picks.T.photo!==picks.S.photo)warn='Two different photos with no white card in both: lighting differences will skew this. Put paint and target in one shot if you can.';
+    else warn='No white card set. The comparison is fine, but mix estimates are better with one.';
+  }
+  $('out').innerHTML=`<div class="card"><h3>Difference: ΔE ${d.toFixed(1)} (${verdict(d)})</h3>
+    <div class="sw" style="grid-template-columns:1fr 1fr"><div style="background:${hexOf(s)}"><span>my paint</span></div><div style="background:${hexOf(t)}"><span>target</span></div></div>
+    <p style="margin:8px 0 0">${describe(lab(s),lab(t))}</p>${warn?`<div class="warn">${warn}</div>`:''}</div>
+    <div id="recipes">${d<1?'':'<p class="mut">Working out mixes…</p>'}</div>`;
+  if(d<1){solved=null;return}
+  setTimeout(()=>{solved={t,s,d,...solve(t,s)};recipes()},30);
+}
+function recipes(){
+  if(!solved||!$('recipes'))return;
+  const {t,s,d,best,scratch}=solved,base=(parseFloat($('qty').value)||0)*parseFloat($('unit').value);
+  const opts=[],names=['Simplest: one color','Two colors','Three colors'];
+  let last=d;
+  best.forEach((r,i)=>{if(r&&r.used.length===i+1&&r.de<last-(i?.4:.2)){opts.push([names[i],r]);last=r.de}});
+  let h=opts.map(([title,r])=>`<div class="card"><h3>${title} → ΔE ${r.de.toFixed(1)} (${verdict(r.de)})</h3>${swatches(t,s,r.col)}
+    <ul class="mix">${r.used.map(u=>li(u.p,`${u.x<10?u.x.toFixed(1):Math.round(u.x)} parts${base?'<br><span class="mut">'+amount(base*u.x/100)+'</span>':''}`)).join('')}</ul>
+    <div class="mut">Parts added per 100 parts of your paint.</div></div>`).join('');
+  if(!opts.length)h='<div class="card">Adding the selected paints will not improve this match. Check the list of paints on hand, or mix fresh.</div>';
+  if(scratch&&scratch.used.length){
+    const tot=scratch.used.reduce((a,u)=>a+u.x,0);
+    h+=`<div class="card"><h3>Or mix fresh → ΔE ${scratch.de.toFixed(1)}</h3>${swatches(t,s,scratch.col)}
+      <ul class="mix">${scratch.used.map(u=>{const pc=100*u.x/tot;return li(u.p,(pc<10?pc.toFixed(1):Math.round(pc))+' %')}).join('')}</ul></div>`;
+  }
+  h+='<div class="warn">These are starting estimates. Add about half first, let a test dab dry (acrylics often dry darker), then re-check.</div>';
+  $('recipes').innerHTML=h;
+}
+$('qty').oninput=recipes;$('unit').onchange=()=>{store.set('unit',$('unit').value);recipes()};
+$('unit').value=store.get('unit','29.5735');
+$('paints').innerHTML=PIG.map(p=>`<label><input type="checkbox" value="${p.name}" ${have.includes(p.name)?'checked':''}><span class="dot" style="background:${p.hex}"></span>${p.name}</label>`).join('');
+$('paints').onchange=()=>{have=[...$('paints').querySelectorAll('input:checked')].map(i=>i.value);store.set('have',have);results()};
+
+addEventListener('resize',()=>{if(mode!=='R')fit()});
+refresh();requestAnimationFrame(fit);
+try{if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}
+</script>
+</body>
+</html>
