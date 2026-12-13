@@ -45,10 +45,12 @@ ul.mix b{margin-left:auto;text-align:right}
 select,input[type=number]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;min-width:0}
 details label{display:flex;gap:8px;align-items:center;padding:6px 0}
 [hidden]{display:none!important}
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+input[type=number]{-webkit-user-select:text;user-select:text}
 </style>
 </head>
 <body>
-<header><h1>Paint Match</h1><span>Rev 1 · works offline</span></header>
+<header><h1>Paint Match</h1><span>Rev 2 · works offline</span></header>
 <nav>
   <button id="tabT" class="on">1 Target<i id="chipT"></i></button>
   <button id="tabS">2 My paint<i id="chipS"></i></button>
@@ -292,7 +294,7 @@ function draw(){
   }
 }
 function showLoupe(ix,iy,sx,sy){
-  const p=cur(),d=dia(),span=Math.max(d*2,21),z=360/span,b=view.getBoundingClientRect();
+  const p=cur(),d=dia(),span=Math.max(d*2.7,28),z=360/span,b=view.getBoundingClientRect();
   lctx.imageSmoothingEnabled=false;lctx.fillStyle='#000';lctx.fillRect(0,0,360,360);
   lctx.save();lctx.translate(180-ix*z,180-iy*z);lctx.scale(z,z);lctx.drawImage(p.cv,0,0);lctx.restore();
   const r=Math.max(3,d/2*z);
@@ -361,6 +363,10 @@ document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{
 $('fit').onclick=fit;
 $('white').onclick=()=>{if(!cur())return;whiteMode=!whiteMode;refresh()};
 $('whiteClr').onclick=()=>{if(cur())cur().white=null;whiteMode=false;refresh()};
+
+// long press on the photo must not select text or open a menu
+for(const ev of ['touchstart','touchmove','touchend'])$('viewer').addEventListener(ev,e=>{if(e.cancelable)e.preventDefault()},{passive:false});
+for(const ev of ['contextmenu','selectstart','dragstart'])$('viewer').addEventListener(ev,e=>e.preventDefault());
 
 /* ---------- screens ---------- */
 function go(m){
