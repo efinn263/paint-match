@@ -42,15 +42,19 @@ ul.mix{list-style:none;padding:0;margin:8px 0 0}
 ul.mix li{display:flex;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
 ul.mix b{margin-left:auto;text-align:right}
 .dot{width:16px;height:16px;border-radius:50%;border:1px solid #fff5;flex:none}
-select,input[type=number]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;min-width:0}
+select,input[type=number],input[type=text],input[type=search]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;min-width:0}
 details label{display:flex;gap:8px;align-items:center;padding:6px 0}
 [hidden]{display:none!important}
+.grp{color:var(--acc);font-size:12px;text-transform:uppercase;margin:12px 0 2px}
+.paint{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line)}
+.paint label{flex:1}.paint button{padding:4px 10px}
+.tune{padding:6px 0 4px 26px}.tune input[type=range]{width:100%;accent-color:var(--acc)}
 body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-input[type=number]{-webkit-user-select:text;user-select:text}
+input[type=number],input[type=text],input[type=search]{-webkit-user-select:text;user-select:text}
 </style>
 </head>
 <body>
-<header><h1>Paint Match</h1><span>Rev 3 · works offline</span></header>
+<header><h1>Paint Match</h1><span>Rev 4 · works offline</span></header>
 <nav>
   <button id="tabT" class="on">1 Target<i id="chipT"></i></button>
   <button id="tabS">2 My paint<i id="chipS"></i></button>
@@ -100,7 +104,15 @@ input[type=number]{-webkit-user-select:text;user-select:text}
     <div class="mut">How much of your current paint you are correcting. Additions are in mL, or drops under 1 mL (about 20 drops per mL).</div>
   </div>
   <div id="recipes"></div>
-  <details class="card"><summary>Paints I have on hand</summary><div id="paints"></div></details>
+  <details class="card"><summary>Paints on hand: <b id="count"></b> · GOLDEN High Flow</summary>
+    <div class="row"><input type="search" id="find" placeholder="Search name or number"></div>
+    <div class="row"><button id="pStarter">Starter set</button><button id="pAll">All</button><button id="pNone">None</button></div>
+    <div id="paints"></div>
+    <h3 style="margin-top:14px">Add another paint</h3>
+    <div class="row"><input type="text" id="newName" placeholder="Name"><input type="color" id="newHex" value="#8a6a4a" style="flex:none;width:56px;height:44px"></div>
+    <div class="row"><select id="newOp"><option value=".4">Semi-opaque</option><option value=".5">Opaque</option><option value=".2">Semi-transparent</option><option value=".1">Transparent</option></select><button id="newSample">Color from my sample</button></div>
+    <div class="row"><button id="newAdd">Add paint</button></div>
+  </details>
   <div class="row"><button id="again">I adjusted it — re-check my paint</button></div>
 </section>
 
@@ -137,43 +149,151 @@ function de2000(A,B){
   return Math.sqrt((dL/SL)**2+(dC/SC)**2+(dH/SH)**2+RT*(dC/SC)*(dH/SH));
 }
 
-/* ---------- paint mixing model (Kubelka-Munk, 3 channel) ----------
-   hex = approximate full-strength color, s = relative scattering (opacity/covering) */
-const PAINTS=[
- ['Titanium White','#f4f4f0',1],['Unbleached Titanium','#d8c6a5',.8],['Mars Black','#232224',.25],
- ['Yellow Ochre','#b98a2c',.55],['Raw Sienna','#9c6527',.3],['Burnt Sienna','#7e3b24',.3],
- ['Raw Umber','#55432f',.3],['Burnt Umber','#4a302a',.3],['Red Iron Oxide','#8a3326',.55],
- ['Cadmium Yellow Medium','#ffc600',.6],['Hansa (Lemon) Yellow','#fbe214',.35],['Cadmium Red Medium','#cc2229',.45],
- ['Quinacridone Magenta','#8a1c4a',.1],['Ultramarine Blue','#22257a',.15],['Phthalo Blue','#10305f',.06],['Phthalo Green','#0c4a3c',.06]
-];
-const clampR=r=>Math.min(.97,Math.max(.012,r));
-const ksOf=r=>{r=clampR(r);return (1-r)**2/(2*r)};
-const refl=k=>1+k-Math.sqrt(k*k+2*k);
-const PIG=PAINTS.map(([name,hex,s])=>({name,hex,s,ks:linOfHex(hex).map(ksOf)}));
-let have=store.get('have',PIG.map(p=>p.name));
+/* ---------- GOLDEN High Flow paints ----------
+   item|name|opacity|L*|a*|b*  from GOLDEN's High Flow pigment chart; ~ marks an estimated color.
+   Iridescent, interference, fluorescent and discontinued colors are left out. */
+const GOLDEN=`
+Yellows & oranges
+8580|Primary Yellow|st|85.43|4.04|90.23
+8554|Benzimidazolone Yellow Light|so|86.25|-1|92.72
+8553|Benzimidazolone Yellow Medium|so|82.14|12.29|92.82
+8534|Nickel Azo Yellow|t|58.27|25.19|54
+8508|India Yellow Hue|t|56.36|33.68|48.41
+8527|Diarylide Yellow|so|75.33|32.62|85.34
+8539|Pyrrole Orange|so|58.91|59.05|60.22
+Reds & magentas
+8532|Naphthol Red Light|so|47.19|56.34|38.58
+8582|Pyrrole Red|so|42.43|54.92|33.32
+8531|Naphthol Red Medium|st|38.66|46.27|25.15
+8541|Quinacridone Red|st|43.17|51.95|26.79
+8521|Alizarin Crimson Hue|t|30.94|17.71|7.1
+8540|Quinacridone Magenta|t|37.3|42.94|13.06
+8579|Primary Magenta|st|41.44|50.77|24.16
+8514|Light Magenta|so|72.23|37.23|3.87
+8525|Naphthol Pink|so|56.16|52.71|17.5
+8519|Medium Magenta|so|50.19|46.98|-16.09
+Violets & blues
+8536|Permanent Violet Dark|st|27.19|8.1|-3.69
+8504|Dioxazine Purple|t|25.61|6.63|0.78
+8551|Ultramarine Blue|st|30.37|31.06|-59.88
+8517|~Light Ultramarine Blue|so|70|6|-35
+8502|Cobalt Blue|st|40.51|10.25|-55.53
+8522|Anthraquinone Blue|st|23.67|4.73|-8.43
+8581|Prussian Blue Hue|t|24.46|1.64|-4.29
+8576|Phthalo Blue (Red Shade)|t|27.4|4.53|-26.47
+8537|Phthalo Blue (Green Shade)|st|25.78|3.44|-17.28
+8515|Light Phthalo Blue|so|81.05|-18.32|-20.53
+8526|Cerulean Blue Hue|o|39.01|-5.22|-35.8
+8578|Primary Cyan|t|35.89|-7.46|-34.33
+Greens & teals
+8547|Teal|o|56.81|-41.32|-13.31
+8550|Turquoise (Phthalo)|st|26.09|-2.95|-7.3
+8503|Cobalt Turquoise|so|41.54|-28.76|-8.54
+8538|Phthalo Green (Blue Shade)|st|34.41|-26.34|1.13
+8577|Phthalo Green (Yellow Shade)|t|41.38|-45.49|15.63
+8586|Viridian Green Hue|st|36.53|-20.88|-0.58
+8516|Light Phthalo Green|so|88.69|-23.73|4.39
+8535|Permanent Green Light|so|44.86|-46.34|20.69
+8545|Sap Green Hue|o|28.88|-4.56|1.64
+8501|Chromium Oxide Green|so|46.12|-16.54|15.88
+8587|Light Green (Yellow Shade)|st|75.33|-20.1|70.66
+8528|Green Gold|t|55.86|-6.85|47.4
+8583|Titan Green Pale|so|81.89|-5.58|11.59
+Earths
+8548|Titan Buff|so|81.16|3.28|18.36
+8588|Yellow Ochre|st|55.64|20.1|41.72
+8552|Yellow Oxide|so|56.95|17.09|44.48
+8543|Raw Sienna|so|50.84|18.23|33.17
+8584|Titan Mars Pale|so|81.48|13.14|15.39
+8523|Burnt Sienna|so|35.73|21.59|16.25
+8500|Burnt Umber|so|31.4|6.96|6.86
+8544|Raw Umber|o|27.96|1.87|3.63
+8546|Sepia|st|30.4|0.18|2
+Whites, grays & blacks
+8549|Titanium White|so|95.57|-0.56|1.11
+8585|Titan Violet Pale|so|87.12|4.24|-0.66
+8520|N8 Neutral Gray|so|80.38|-0.66|0.39
+8533|N5 Neutral Gray|o|52.43|-0.49|0.84
+8575|Payne's Gray|st|23.58|0.38|-2.95
+8524|Carbon Black|o|24.49|-0.03|-0.83
+8518|Mars Black|t|24.48|0.17|-0.24
+Transparent line
+8555|~Transparent Benzimidazolone Yellow Medium|t|78|15|85
+8558|Transparent Naphthol Red Light|t|52.76|59.49|37.14
+8561|Transparent Quinacridone Red|t|47.04|59.32|25.23
+8556|Transparent Dioxazine Purple|t|30.41|28.68|-42.05
+8559|Transparent Phthalo Blue (Green Shade)|t|44.2|-22.28|-38
+8560|Transparent Phthalo Green (Blue Shade)|t|63.58|-66.3|9.31
+8565|Transparent Yellow Iron Oxide|t|66.9|24.24|62.01
+8563|Transparent Red Iron Oxide|t|47.2|43.04|35.44
+8562|Transparent Brown Iron Oxide|t|39.76|25.14|23.05
+8564|Transparent Shading Gray|t|29.65|0.46|1.34
+`;
+function linOfLab(L,a,b){
+  const fy=(L+16)/116,inv=f=>f**3>216/24389?f**3:(116*f-16)/(24389/27);
+  const x=.95047*inv(fy+a/500),y=inv(fy),z=1.08883*inv(fy-b/200);
+  return [3.2406*x-1.5372*y-.4986*z,-.9689*x+1.8758*y+.0415*z,.0557*x-.204*y+1.057*z].map(v=>Math.min(1,Math.max(0,v)));
+}
+/* s = covering power from opacity; t = tinting strength (rough, by pigment family) */
+function traits(name,op,group){
+  let s={o:.5,so:.4,st:.2,t:.1}[op],t=1;
+  if(/Yellow|Gold/.test(name))t=.45;
+  if(/Ochre|Oxide|Sienna|Umber|Sepia/.test(name))t=.8;
+  if(/Phthalo|Dioxazine|Prussian|Anthraquinone|Violet Dark/.test(name))t=1.5;
+  if(/^Light|^Titan |Titan Buff|Pale|N8/.test(name)){s=.7;t=1}
+  if(name==='Titanium White'){s=1;t=1}
+  if(name==='Carbon Black'){s=.25;t=3}
+  if(name==='Mars Black'){s=.25;t=1.2}
+  if(group==='Transparent line'){s=.1;t*=.4}
+  return {s,t};
+}
+let group='';
+const BASE=[];
+for(const line of GOLDEN.trim().split('\n')){
+  const f=line.split('|');
+  if(f.length<2){group=line;continue}
+  const est=f[1][0]==='~',name=f[1].replace('~','');
+  BASE.push({id:f[0],name,group,est,hex:hexOf(linOfLab(+f[3],+f[4],+f[5])),...traits(name,f[2],group)});
+}
+const STARTER=['8549','8524','8553','8554','8532','8540','8551','8537','8577','8588','8523','8500','8544','8548'];
+let have=store.get('have4',STARTER),tweaks=store.get('tweaks',{}),custom=store.get('custom',[]);
 
-/* Add parts x[] of pigments idx[] to 100 parts of base (base=null mixes from scratch) */
+/* ---------- mixing model (Kubelka-Munk, 3 channel) ---------- */
+const GLOSS=.033;   // light bouncing off the paint surface, removed before mixing
+const clampR=r=>Math.min(.97,Math.max(.004,r));
+const ksOf=r=>{r=clampR(r-GLOSS);return (1-r)**2/(2*r)};
+const refl=k=>1+k-Math.sqrt(k*k+2*k);
+let PIG=[];
+function build(){
+  PIG=BASE.concat(custom).map(p=>{
+    const tw=tweaks[p.id]||{},hex=tw.hex||p.hex,str=(tw.pct||100)/100;
+    return {...p,hex,w:p.s*p.t*str,ks:linOfHex(hex).map(ksOf)};
+  });
+}
+build();
+
+/* Add parts x[] of paints idx[] to 100 parts of base (base=null mixes from scratch) */
 function mix(base,idx,x){
-  let S=0,K=[0,0,0];
-  if(base){S=100*base.s;for(let c=0;c<3;c++)K[c]=S*base.ks[c]}
-  idx.forEach((p,i)=>{const w=x[i]*PIG[p].s;S+=w;for(let c=0;c<3;c++)K[c]+=w*PIG[p].ks[c]});
-  return K.map((k,c)=>{
-    const r=refl(k/S);
-    // keep the measured paint exact when nothing is added
-    return base?Math.max(0,r+(base.raw[c]-clampR(base.raw[c]))*(100*base.s/S)):r;
+  let S=0,K0=0,K1=0,K2=0;
+  if(base){S=100*base.s;K0=S*base.ks[0];K1=S*base.ks[1];K2=S*base.ks[2]}
+  for(let i=0;i<idx.length;i++){const p=PIG[idx[i]],w=x[i]*p.w;S+=w;K0+=w*p.ks[0];K1+=w*p.ks[1];K2+=w*p.ks[2]}
+  return [K0,K1,K2].map((k,c)=>{
+    const r=refl(k/S)+GLOSS;
+    // keeps the measured paint exact when nothing is added
+    return base?Math.max(0,r+(base.raw[c]-(clampR(base.raw[c]-GLOSS)+GLOSS))*(100*base.s/S)):r;
   });
 }
 function optimize(base,idx,target){
   const x=idx.map(()=>base?0:25);
   const cost=()=>{
-    const tot=x.reduce((a,b)=>a+b,0);
+    let tot=0;for(const v of x)tot+=v;
     if(!base&&tot<=0)return 1e9;
     return de2000(target,lab(mix(base,idx,x)))+(base?.004*tot:0);
   };
   let best=cost();
-  for(let step=32;step>=.2;step/=2){
+  for(let step=32;step>=.06;step/=2){
     let moved=true,n=0;
-    while(moved&&n++<40){
+    while(moved&&n++<20){
       moved=false;
       for(let i=0;i<x.length;i++)for(const d of [step,-step]){
         const old=x[i],v=Math.min(200,Math.max(0,old+d));
@@ -183,31 +303,29 @@ function optimize(base,idx,target){
       }
     }
   }
-  const used=idx.map((p,i)=>({p,x:x[i]})).filter(u=>u.x>=.2).sort((a,b)=>b.x-a.x);
+  const used=idx.map((p,i)=>({p,x:x[i]})).filter(u=>u.x>=.06).sort((a,b)=>b.x-a.x);
   const col=mix(base,used.map(u=>u.p),used.map(u=>u.x));
-  return {used,col,de:de2000(target,lab(col))};
+  const de=de2000(target,lab(col)),tot=used.reduce((a,u)=>a+u.x,0);
+  return {used,col,de,score:de+(base?.004*tot:0)};
 }
-function combos(list,k,start=0,cur=[],out=[]){
-  if(cur.length===k){out.push(cur.slice());return out}
-  for(let i=start;i<list.length;i++){cur.push(list[i]);combos(list,k,i+1,cur,out);cur.pop()}
-  return out;
+/* best 1, 2 and 3 paint mixes. Three-paint mixes grow from the best pairs so a long list stays fast. */
+function search(base,list,t){
+  const one=list.map(a=>optimize(base,[a],t)),two=[],three=[],seen=new Set();
+  for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const r=optimize(base,[list[i],list[j]],t);r.ids=[list[i],list[j]];two.push(r)}
+  two.sort((a,b)=>a.score-b.score);
+  for(const r of two.slice(0,40))for(const c of list){
+    if(r.ids.includes(c))continue;
+    const ids=[...r.ids,c].sort((a,b)=>a-b),key=ids.join();
+    if(!seen.has(key)){seen.add(key);three.push(optimize(base,ids,t))}
+  }
+  return [one,two,three].map(set=>set.reduce((b,r)=>r.used.length&&(!b||r.score<b.score)?r:b,null));
 }
 function solve(targetLin,paintLin){
-  const t=lab(targetLin),list=PIG.map((p,i)=>i).filter(i=>have.includes(PIG[i].name));
+  const t=lab(targetLin),list=PIG.map((p,i)=>i).filter(i=>have.includes(PIG[i].id));
   const base={s:.25+.65*lum(paintLin),ks:paintLin.map(ksOf),raw:paintLin};
-  const best=[1,2,3].map(k=>{
-    let b=null,score=1e9;
-    for(const c of combos(list,k)){
-      const r=optimize(base,c,t),sc=r.de+.004*r.used.reduce((a,u)=>a+u.x,0);
-      if(r.used.length&&sc<score){score=sc;b=r}
-    }
-    return b;
-  });
+  const best=search(base,list,t);
   let scratch=null;
-  for(let k=1;k<=3;k++)for(const c of combos(list,k)){
-    const r=optimize(null,c,t);
-    if(!scratch||r.de<scratch.de-(k>scratch.used.length?.4:0))scratch=r;
-  }
+  search(null,list,t).forEach(r=>{if(r&&(!scratch||r.de<scratch.de-.4))scratch=r});
   return {best,scratch};
 }
 
@@ -472,7 +590,7 @@ function recipes(){
   let last=d;
   best.forEach((r,i)=>{if(r&&r.used.length===i+1&&r.de<last-(i?.4:.2)){opts.push([names[i],r]);last=r.de}});
   let h=opts.map(([title,r])=>`<div class="card"><h3>${title} → ΔE ${r.de.toFixed(1)} (${verdict(r.de)})</h3>${swatches(t,s,r.col)}
-    <ul class="mix">${r.used.map(u=>li(u.p,`${u.x<10?u.x.toFixed(1):Math.round(u.x)} parts${base?'<br><span class="mut">'+amount(base*u.x/100)+'</span>':''}`)).join('')}</ul>
+    <ul class="mix">${r.used.map(u=>li(u.p,`${u.x<1?u.x.toFixed(2):u.x<10?u.x.toFixed(1):Math.round(u.x)} parts${base?'<br><span class="mut">'+amount(base*u.x/100)+'</span>':''}`)).join('')}</ul>
     <div class="mut">Parts added per 100 parts of your paint.</div></div>`).join('');
   if(!opts.length)h='<div class="card">Adding the selected paints will not improve this match. Check the list of paints on hand, or mix fresh.</div>';
   if(scratch&&scratch.used.length){
@@ -484,14 +602,61 @@ function recipes(){
   $('recipes').innerHTML=h;
 }
 const stale=on=>{$('recalc').classList.toggle('primary',on);$('recipes').style.opacity=on?.4:1};
-const recalc=()=>{store.set('qty',$('qty').value);store.set('unit3',$('unit').value);recipes();stale(false)};
+const recalc=()=>{store.set('qty',$('qty').value);store.set('unit3',$('unit').value);results()};
 $('qty').oninput=()=>stale(true);$('unit').onchange=()=>stale(true);
 $('qty').onkeydown=e=>{if(e.key==='Enter'){e.target.blur();recalc()}};
 $('recalc').onclick=recalc;
 $('qty').value=store.get('qty','100');$('unit').value=store.get('unit3','1');
 $('back').onclick=()=>go('T');
-$('paints').innerHTML=PIG.map(p=>`<label><input type="checkbox" value="${p.name}" ${have.includes(p.name)?'checked':''}><span class="dot" style="background:${p.hex}"></span>${p.name}</label>`).join('');
-$('paints').onchange=()=>{have=[...$('paints').querySelectorAll('input:checked')].map(i=>i.value);store.set('have',have);results()};
+let openId=null;
+const esc=v=>v.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function paintList(){
+  const q=$('find').value.trim().toLowerCase();let g='',h='';
+  for(const p of PIG){
+    if(q&&!(p.name+' '+p.id).toLowerCase().includes(q))continue;
+    if(p.group!==g){g=p.group;h+=`<div class="grp">${g}</div>`}
+    const tw=tweaks[p.id]||{},own=p.group==='My paints';
+    h+=`<div class="paint" data-id="${p.id}"><label><input type="checkbox" ${have.includes(p.id)?'checked':''}><span class="dot" style="background:${p.hex}"></span><span>${esc(p.name)} <span class="mut">${own?'':p.id}${p.est&&!tw.hex?' · est. color':''}${tw.hex||tw.pct?' · adjusted':''}</span></span></label><button data-a="open">⚙</button></div>`;
+    if(openId===p.id)h+=`<div class="tune" data-id="${p.id}">
+      <div>Strength <b id="pctTxt">${tw.pct||100}%</b><input type="range" data-a="pct" min="25" max="400" step="5" value="${tw.pct||100}"></div>
+      <div class="row"><input type="color" data-a="hex" value="${p.hex}" style="flex:none;width:56px;height:40px"><button data-a="sample">Use my sample color</button></div>
+      <div class="row"><button data-a="reset">Reset</button>${own?'<button data-a="del">Delete</button>':''}</div></div>`;
+  }
+  $('paints').innerHTML=h||'<p class="mut">No match.</p>';
+  $('count').textContent=PIG.filter(p=>have.includes(p.id)).length;
+}
+function changed(){
+  store.set('have4',have);store.set('tweaks',tweaks);store.set('custom',custom);
+  build();paintList();stale(true);
+}
+const sampleHex=()=>{const k=picks.S;if(!k){alert('Pick a paint color on the photo first.');return null}return hexOf(corrected(k))};
+const tweak=(id,key,val)=>{(tweaks[id]=tweaks[id]||{})[key]=val;changed()};
+$('paints').addEventListener('change',e=>{
+  const row=e.target.closest('[data-id]');if(!row)return;const id=row.dataset.id;
+  if(e.target.type==='checkbox'){have=have.filter(x=>x!==id);if(e.target.checked)have.push(id);changed()}
+  else if(e.target.dataset.a)tweak(id,e.target.dataset.a,e.target.dataset.a==='pct'?+e.target.value:e.target.value);
+});
+$('paints').addEventListener('input',e=>{if(e.target.dataset.a==='pct')$('pctTxt').textContent=e.target.value+'%'});
+$('paints').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-a]');if(!b)return;
+  const id=b.closest('[data-id]').dataset.id,a=b.dataset.a;
+  if(a==='open'){openId=openId===id?null:id;paintList()}
+  if(a==='sample'){const h=sampleHex();if(h)tweak(id,'hex',h)}
+  if(a==='reset'){delete tweaks[id];changed()}
+  if(a==='del'){custom=custom.filter(p=>p.id!==id);have=have.filter(x=>x!==id);delete tweaks[id];changed()}
+});
+$('find').oninput=paintList;
+$('pStarter').onclick=()=>{have=STARTER.slice();changed()};
+$('pAll').onclick=()=>{have=BASE.concat(custom).map(p=>p.id);changed()};
+$('pNone').onclick=()=>{have=[];changed()};
+$('newSample').onclick=()=>{const h=sampleHex();if(h)$('newHex').value=h};
+$('newAdd').onclick=()=>{
+  const name=$('newName').value.trim();if(!name){$('newName').focus();return}
+  const id='c'+Date.now();
+  custom.push({id,name,group:'My paints',hex:$('newHex').value,s:+$('newOp').value,t:1});
+  have.push(id);$('newName').value='';changed();
+};
+paintList();
 
 addEventListener('resize',()=>{if(mode!=='R')fit()});
 refresh();requestAnimationFrame(fit);
